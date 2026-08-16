@@ -1,0 +1,304 @@
+if not game:IsLoaded() then game.Loaded:Wait() end
+
+-- ============ LIBRARY INITIALIZATION ============
+local Fluent = loadstring(game:HttpGet("https://github.com/dawid-scripts/Fluent/releases/latest/download/main.lua"))()
+local SaveManager = loadstring(game:HttpGet("https://raw.githubusercontent.com/dawid-scripts/Fluent/main/Addons/SaveManager.lua"))()
+local InterfaceManager = loadstring(game:HttpGet("https://raw.githubusercontent.com/dawid-scripts/Fluent/main/Addons/InterfaceManager.lua"))()
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local Lighting = game:GetService("Lighting")
+
+local LocalPlayer = Players.LocalPlayer
+local Mouse = LocalPlayer:GetMouse()
+
+-- ============ MAIN WINDOW ============
+local Window = Fluent:CreateWindow({
+    Title = "Vertex Hub",
+    SubTitle = "Minecraft Style | v3.0",
+    TabWidth = 160,
+    Size = UDim2.fromOffset(580, 420),
+    Acrylic = true,
+    Theme = "Darker",
+    MinimizeKey = Enum.KeyCode.RightShift
+})
+
+local Tabs = {
+    Combat = Window:AddTab({ Title = "Combat", Icon = "swords" }),
+    Movement = Window:AddTab({ Title = "Movement", Icon = "zap" }),
+    Render = Window:AddTab({ Title = "Render / ESP", Icon = "eye" }),
+    Settings = Window:AddTab({ Title = "Settings", Icon = "settings" })
+}
+
+local Options = Fluent.Options
+
+-- ============ STATE MANAGEMENT ============
+local State = {
+    Killaura = false,
+    AuraRange = 15,
+    TargetHud = true,
+    BHop = false,
+    AutoSprint = false,
+    Fly = false,
+    FlySpeed = 50,
+    NoFall = false,
+    ESP = false,
+    Fullbright = false,
+    OriginalAmbient = Lighting.Ambient
+}
+
+-- ============ TARGET HUD GUI ============
+local ScreenGui = Instance.new("ScreenGui", LocalPlayer:WaitForChild("PlayerGui"))
+ScreenGui.Name = "VertexTargetHUD"
+ScreenGui.ResetOnSpawn = false
+
+local TargetFrame = Instance.new("Frame", ScreenGui)
+TargetFrame.Size = UDim2.fromOffset(220, 65)
+TargetFrame.Position = UDim2.new(0.5, -110, 0.75, 0)
+TargetFrame.BackgroundColor3 = Color3.fromRGB(18, 18, 24)
+TargetFrame.BorderSizePixel = 0
+TargetFrame.Visible = false
+Instance.new("UICorner", TargetFrame).CornerRadius = UDim.new(0, 8)
+
+local tfStroke = Instance.new("UIStroke", TargetFrame)
+tfStroke.Color = Color3.fromRGB(110, 85, 255)
+tfStroke.Thickness = 1.5
+
+local Avatar = Instance.new("ImageLabel", TargetFrame)
+Avatar.Size = UDim2.fromOffset(45, 45)
+Avatar.Position = UDim2.fromOffset(10, 10)
+Avatar.BackgroundColor3 = Color3.fromRGB(30, 30, 40)
+Avatar.BorderSizePixel = 0
+Instance.new("UICorner", Avatar).CornerRadius = UDim.new(0, 6)
+
+local NameLabel = Instance.new("TextLabel", TargetFrame)
+NameLabel.Position = UDim2.fromOffset(63, 10)
+NameLabel.Size = UDim2.fromOffset(145, 15)
+NameLabel.Font = Enum.Font.GothamBold
+NameLabel.Text = "Target Name"
+NameLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+NameLabel.TextSize = 12
+NameLabel.TextXAlignment = Enum.TextXAlignment.Left
+NameLabel.BackgroundTransparency = 1
+
+local HealthBg = Instance.new("Frame", TargetFrame)
+HealthBg.Position = UDim2.fromOffset(63, 30)
+HealthBg.Size = UDim2.fromOffset(145, 8)
+HealthBg.BackgroundColor3 = Color3.fromRGB(35, 35, 45)
+HealthBg.BorderSizePixel = 0
+Instance.new("UICorner", HealthBg).CornerRadius = UDim.new(1, 0)
+
+local HealthFill = Instance.new("Frame", HealthBg)
+HealthFill.Size = UDim2.new(1, 0, 1, 0)
+HealthFill.BackgroundColor3 = Color3.fromRGB(0, 230, 120)
+HealthFill.BorderSizePixel = 0
+Instance.new("UICorner", HealthFill).CornerRadius = UDim.new(1, 0)
+
+local HealthLabel = Instance.new("TextLabel", TargetFrame)
+HealthLabel.Position = UDim2.fromOffset(63, 42)
+HealthLabel.Size = UDim2.fromOffset(145, 15)
+HealthLabel.Font = Enum.Font.GothamMedium
+HealthLabel.Text = "100 / 100 HP"
+HealthLabel.TextColor3 = Color3.fromRGB(160, 160, 180)
+HealthLabel.TextSize = 10
+HealthLabel.TextXAlignment = Enum.TextXAlignment.Left
+HealthLabel.BackgroundTransparency = 1
+
+-- ============ UTILS ============
+local function GetClosestTarget(maxDist)
+    local closest, shortest = nil, maxDist
+    local myChar = LocalPlayer.Character
+    if not (myChar and myChar:FindFirstChild("HumanoidRootPart")) then return nil end
+    
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer and plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") then
+            local hum = plr.Character:FindFirstChildOfClass("Humanoid")
+            if hum and hum.Health > 0 then
+                local dist = (myChar.HumanoidRootPart.Position - plr.Character.HumanoidRootPart.Position).Magnitude
+                if dist < shortest then
+                    shortest = dist
+                    closest = plr
+                end
+            end
+        end
+    end
+    return closest, shortest
+end
+
+-- ============ COMBAT TAB ============
+Tabs.Combat:AddToggle("Killaura", {Title = "KillAura", Default = false}):OnChanged(function(v)
+    State.Killaura = v
+end)
+
+Tabs.Combat:AddSlider("AuraRange", {
+    Title = "Aura Range",
+    Default = 15,
+    Min = 5,
+    Max = 30,
+    Rounding = 0,
+    Callback = function(v) State.AuraRange = v end
+})
+
+Tabs.Combat:AddToggle("TargetHUD", {Title = "Target HUD", Default = true}):OnChanged(function(v)
+    State.TargetHud = v
+    if not v then TargetFrame.Visible = false end
+end)
+
+-- Killaura Loop
+RunService.RenderStepped:Connect(function()
+    if State.Killaura or State.TargetHud then
+        local target, dist = GetClosestTarget(State.AuraRange)
+        
+        -- Target HUD Logic
+        if State.TargetHud and target and target.Character then
+            local hum = target.Character:FindFirstChildOfClass("Humanoid")
+            if hum then
+                TargetFrame.Visible = true
+                NameLabel.Text = target.DisplayName
+                HealthLabel.Text = string.format("%d / %d HP (%dm)", math.floor(hum.Health), math.floor(hum.MaxHealth), math.floor(dist))
+                
+                local hpPct = math.clamp(hum.Health / hum.MaxHealth, 0, 1)
+                TweenService:Create(HealthFill, TweenInfo.new(0.15), {Size = UDim2.new(hpPct, 0, 1, 0)}):Play()
+                
+                Avatar.Image = Players:GetUserThumbnailAsync(target.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100)
+            end
+        else
+            TargetFrame.Visible = false
+        end
+
+        -- Killaura Logic
+        if State.Killaura and target and target.Character then
+            local myChar = LocalPlayer.Character
+            local tool = myChar and myChar:FindFirstChildOfClass("Tool")
+            if tool then
+                tool:Activate()
+            end
+        end
+    end
+end)
+
+-- ============ MOVEMENT TAB ============
+Tabs.Movement:AddToggle("BHop", {Title = "BunnyHop", Default = false}):OnChanged(function(v)
+    State.BHop = v
+end)
+
+Tabs.Movement:AddToggle("AutoSprint", {Title = "Auto Sprint", Default = false}):OnChanged(function(v)
+    State.AutoSprint = v
+end)
+
+Tabs.Movement:AddToggle("Fly", {Title = "Fly", Default = false}):OnChanged(function(v)
+    State.Fly = v
+end)
+
+Tabs.Movement:AddSlider("FlySpeed", {
+    Title = "Fly Speed",
+    Default = 50,
+    Min = 16,
+    Max = 150,
+    Rounding = 0,
+    Callback = function(v) State.FlySpeed = v end
+})
+
+Tabs.Movement:AddToggle("NoFall", {Title = "NoFall", Default = false}):OnChanged(function(v)
+    State.NoFall = v
+end)
+
+-- Movement Loop
+RunService.Heartbeat:Connect(function()
+    local char = LocalPlayer.Character
+    if not (char and char:FindFirstChild("Humanoid") and char:FindFirstChild("HumanoidRootPart")) then return end
+    local hum = char.Humanoid
+    local hrp = char.HumanoidRootPart
+
+    -- BHop
+    if State.BHop and hum.FloorMaterial ~= Enum.Material.Air and hum.MoveDirection.Magnitude > 0 then
+        hum:ChangeState(Enum.HumanoidStateType.Jumping)
+    end
+
+    -- Auto Sprint
+    if State.AutoSprint and hum.MoveDirection.Magnitude > 0 then
+        hum.WalkSpeed = 22
+    elseif not State.Fly and hum.WalkSpeed == 22 then
+        hum.WalkSpeed = 16
+    end
+
+    -- NoFall
+    if State.NoFall and hrp.Velocity.Y < -20 then
+        hrp.Velocity = Vector3.new(hrp.Velocity.X, -5, hrp.Velocity.Z)
+    end
+
+    -- Fly
+    if State.Fly then
+        hum.WalkSpeed = State.FlySpeed
+        local moveDir = hum.MoveDirection
+        local flyVel = moveDir * State.FlySpeed
+        
+        if UserInputService:IsKeyDown(Enum.KeyCode.Space) then
+            flyVel = flyVel + Vector3.new(0, State.FlySpeed / 2, 0)
+        elseif UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) then
+            flyVel = flyVel - Vector3.new(0, State.FlySpeed / 2, 0)
+        end
+        
+        hrp.Velocity = flyVel
+    end
+end)
+
+-- ============ RENDER TAB ============
+local ESP_Folder = Instance.new("Folder", game.CoreGui)
+ESP_Folder.Name = "VertexESP"
+
+Tabs.Render:AddToggle("ESP", {Title = "Player ESP (Box & Name)", Default = false}):OnChanged(function(v)
+    State.ESP = v
+    if not v then ESP_Folder:ClearAllChildren() end
+end)
+
+Tabs.Render:AddToggle("Fullbright", {Title = "Fullbright (Night Vision)", Default = false}):OnChanged(function(v)
+    State.Fullbright = v
+    if v then
+        Lighting.Ambient = Color3.fromRGB(255, 255, 255)
+    else
+        Lighting.Ambient = State.OriginalAmbient
+    end
+end)
+
+-- ESP Loop
+RunService.RenderStepped:Connect(function()
+    if not State.ESP then return end
+    ESP_Folder:ClearAllChildren()
+
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer and plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") then
+            local hrp = plr.Character.HumanoidRootPart
+            local hum = plr.Character:FindFirstChildOfClass("Humanoid")
+            
+            if hum and hum.Health > 0 then
+                local highlight = Instance.new("Highlight")
+                highlight.Parent = ESP_Folder
+                highlight.Adornee = plr.Character
+                highlight.FillColor = Color3.fromRGB(120, 90, 255)
+                highlight.FillTransparency = 0.6
+                highlight.OutlineColor = Color3.fromRGB(255, 255, 255)
+                highlight.OutlineTransparency = 0
+            end
+        end
+    end
+end)
+
+-- ============ SETTINGS ============
+SaveManager:SetLibrary(Fluent)
+InterfaceManager:SetLibrary(Fluent)
+SaveManager:IgnoreThemeSettings()
+InterfaceManager:SetFolder("VertexHub")
+SaveManager:SetFolder("VertexHub/configs")
+
+InterfaceManager:BuildInterfaceSection(Tabs.Settings)
+SaveManager:BuildConfigSection(Tabs.Settings)
+
+Window:SelectTab(1)
+Fluent:Notify({
+    Title = "Vertex Hub Loaded",
+    Content = "Нажми RightShift, чтобы скрыть/открыть меню.",
+    Duration = 5
+})
